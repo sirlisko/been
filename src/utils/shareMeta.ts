@@ -17,6 +17,17 @@ const setMeta = (html: string, property: string, content: string) =>
 		(_, start) => start + escapeAttr(content),
 	);
 
+// The shared map's own address, without whatever else the link picked up
+function pageUrl({ origin, pathname, searchParams }: URL): string {
+	if (pathname !== "/") return origin + pathname;
+	const params = new URLSearchParams();
+	for (const key of ["visited", "name"]) {
+		const value = searchParams.get(key);
+		if (value) params.set(key, value);
+	}
+	return `${origin}/?${params}`;
+}
+
 // Drawn by netlify/functions/og.ts. The countries are in the address, so it
 // can be cached for good: a map that changes gets another image
 function imageUrl(origin: string, codes: string[], name?: string): string {
@@ -42,6 +53,7 @@ export function shareMeta(
 	return Object.entries({
 		"og:title": title,
 		"og:description": `See where ${who} been on Been.`,
+		"og:url": pageUrl(url),
 		"og:image": imageUrl(url.origin, codes, name),
 		"og:image:alt": `World map: ${title}`,
 	}).reduce(

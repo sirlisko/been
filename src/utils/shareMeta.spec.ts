@@ -32,6 +32,15 @@ it("points to an image of the map, the same whatever the order", () => {
 	expect(preview("/@ana", "FR.IT", "ana")("image")).toBe(`${image}?name=ana`);
 });
 
+it("gives the shared map's own address, without tracking params", () => {
+	expect(preview("/?visited=IT&name=Ana&fbclid=1", "IT", "Ana")("url")).toBe(
+		"https://been.test/?visited=IT&name=Ana",
+	);
+	expect(preview("/@ana?fbclid=1", "IT", "ana")("url")).toBe(
+		"https://been.test/@ana",
+	);
+});
+
 it.each(['Lu"ca<', "A$'$1$`", "Ana & Bo"])(
 	"names the sharer in the preview: %s",
 	(name) => {
