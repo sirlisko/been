@@ -244,7 +244,6 @@ const PrintPage = ({ spec: initial, fulfil, ordered }: Props) => {
 										value={style}
 										onChange={setStyle}
 										sample={sample}
-										flags={flags}
 									/>
 								</div>
 							)}

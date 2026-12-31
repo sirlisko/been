@@ -536,7 +536,6 @@ const App = () => {
 							value={stampStyle}
 							onChange={changeStampStyle}
 							sample={sortByName(countries)[0]}
-							flags={flags}
 							className="w-full sm:w-auto"
 						/>
 					)}
