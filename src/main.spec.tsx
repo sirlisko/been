@@ -1,13 +1,15 @@
-import { act } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 
 vi.mock("./lib/supabase", () => ({ supabase: null }));
+// Only the setup around the page is tested: a mounted one would outlive the test
+vi.mock("react-dom/client", () => ({
+	createRoot: () => ({ render: vi.fn() }),
+}));
 
 const open = async (url: string) => {
 	history.replaceState(null, "", url);
-	document.body.innerHTML = '<div id="root"></div>';
 	vi.resetModules();
-	await act(() => import("./main"));
+	await import("./main");
 };
 
 beforeEach(() => localStorage.clear());
