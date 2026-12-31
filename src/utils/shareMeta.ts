@@ -30,6 +30,7 @@ export function shareMeta(
 		.replace(/(property="og:title" content=")[^"]*/, `$1${title}`)
 		.replace(
 			/(property="og:description" content=")[^"]*/,
-			`$1See where ${who} been on Been.`,
+			// A function, so a "$" in the name isn't read as a replacement pattern
+			(_, start) => `${start}See where ${who} been on Been.`,
 		);
 }

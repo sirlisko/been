@@ -35,8 +35,14 @@ export async function loadFlags(codes: CountryCode[]): Promise<Flags> {
 	const flags: Flags = {};
 	await Promise.all(
 		codes.map(async (code) => {
-			if (!cache.has(code)) cache.set(code, loadFlag(code));
-			const art = await cache.get(code);
+			let loading = cache.get(code);
+			if (!loading) {
+				loading = loadFlag(code);
+				cache.set(code, loading);
+				// So a flag missed while offline is downloaded again next time
+				loading.catch(() => cache.delete(code));
+			}
+			const art = await loading;
 			if (art) flags[code] = art;
 		}),
 	);
@@ -54,6 +60,7 @@ export function useFlags(codes: CountryCode[], enabled: boolean): Flags | null {
 		let current = true;
 		loadFlags(key ? (key.split(".") as CountryCode[]) : []).then(
 			(loaded) => current && setFlags(loaded),
+			(e) => console.error("Loading flags failed:", e),
 		);
 		return () => {
 			current = false;
