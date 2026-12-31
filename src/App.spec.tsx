@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, vi } from "vitest";
 
@@ -259,6 +259,24 @@ it("undoes the last stamp from the toast", async () => {
 	await userEvent.click(screen.getByRole("button", { name: "Undo" }));
 	expect(localStorage.getItem("visitedCountries")).toBeNull();
 	expect(screen.queryByText(/Added Italy/)).toBeNull();
+});
+
+it("leaves more time to undo a removal than an addition", async () => {
+	localStorage.setItem("visitedCountries", '["FR"]');
+	render(<App />);
+	await signedOut();
+	vi.useFakeTimers();
+	const wait = (ms: number) => act(() => vi.advanceTimersByTime(ms));
+	fireEvent.click(onMap("Italy"));
+	wait(6000);
+	expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+	fireEvent.click(onMap("France"));
+	fireEvent.click(screen.getByRole("button", { name: "Remove stamp" }));
+	wait(14_000);
+	expect(screen.getByRole("button", { name: "Undo" })).toBeInTheDocument();
+	wait(2000);
+	expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+	vi.useRealTimers();
 });
 
 it("saves a quick add then remove in order", async () => {

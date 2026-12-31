@@ -37,6 +37,8 @@ const NUDGE_KEY = "signInNudgeDismissed";
 // Enough stamps that losing them to a cleared browser would hurt
 const NUDGE_AFTER = 10;
 const TOAST_MS = 5000;
+// Longer, as a removed stamp takes its years along
+const REMOVED_TOAST_MS = 15_000;
 const SIGNED_OUT = "Signed out. Your countries are saved to your account.";
 const errorClass = "m-0 text-sm font-semibold text-red";
 
@@ -81,7 +83,10 @@ const App = () => {
 
 	useEffect(() => {
 		if (!toggled) return;
-		const timer = setTimeout(() => setToggled(null), TOAST_MS);
+		const timer = setTimeout(
+			() => setToggled(null),
+			toggled.adding ? TOAST_MS : REMOVED_TOAST_MS,
+		);
 		return () => clearTimeout(timer);
 	}, [toggled]);
 
@@ -202,6 +207,19 @@ const App = () => {
 		}
 	};
 
+	const toggledNote = toggled && (
+		<>
+			{toggled.adding ? "Added" : "Removed"} {getCountryName(toggled.code)}.{" "}
+			<button
+				type="button"
+				onClick={undo}
+				className="min-h-11 font-semibold text-blue underline underline-offset-4"
+			>
+				Undo
+			</button>
+		</>
+	);
+
 	const { count, percentage } = countStates(countries);
 
 	useEffect(() => {
@@ -281,8 +299,14 @@ const App = () => {
 			<div
 				ref={bannerRef}
 				aria-live="polite"
-				className="empty:hidden fixed z-20 inset-x-4 bottom-4 sm:left-auto sm:right-6 sm:bottom-6 sm:w-96"
+				className="empty:hidden fixed z-20 inset-x-4 bottom-4 sm:left-auto sm:right-6 sm:bottom-6 sm:w-96 flex flex-col gap-3"
 			>
+				{/* Stamps are removed from anywhere on the page, so this stays in view */}
+				{toggled && !toggled.adding && (
+					<div className="px-5 py-2 rounded-xl bg-page border border-line shadow-xl">
+						{toggledNote}
+					</div>
+				)}
 				{justCompleted && (
 					<div className="airmail p-2 rounded-xl shadow-xl">
 						<div className="flex flex-col gap-3 p-5 rounded-lg bg-page">
@@ -333,21 +357,7 @@ const App = () => {
 					selected={countries}
 					highlighted={searchResults}
 					onSelect={selectCountry}
-					status={
-						toggled && (
-							<>
-								{toggled.adding ? "Added" : "Removed"}{" "}
-								{getCountryName(toggled.code)}.{" "}
-								<button
-									type="button"
-									onClick={undo}
-									className="min-h-11 font-semibold text-blue underline underline-offset-4"
-								>
-									Undo
-								</button>
-							</>
-						)
-					}
+					status={toggled?.adding && toggledNote}
 				/>
 				<div className="flex gap-2 md:gap-3 items-start">
 					<div className="flex-1 min-w-0">
