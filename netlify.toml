@@ -5,6 +5,10 @@
 [build.environment]
   PNPM_VERSION = "10"
 
+[functions]
+  external_node_modules = ["@resvg/resvg-js"]
+  included_files = ["netlify/fonts/*.ttf"]
+
 [dev]
   command = "pnpm dev"
   port = 8888

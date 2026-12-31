@@ -4,33 +4,48 @@ export function parseShareName(param: string | null): string | undefined {
 	return param?.trim().slice(0, 40) || undefined;
 }
 
-const escapeAttr = (s: string) =>
+export const escapeAttr = (s: string) =>
 	s.replace(
 		/[&<>"]/g,
 		(c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] ?? c,
 	);
 
+// A function as replacement, so a "$" in the content isn't read as a pattern
+const setMeta = (html: string, property: string, content: string) =>
+	html.replace(
+		new RegExp(`(property="${property}" content=")[^"]*`),
+		(_, start) => start + escapeAttr(content),
+	);
+
+// Drawn by netlify/functions/og.ts. The countries are in the address, so it
+// can be cached for good: a map that changes gets another image
+function imageUrl(origin: string, codes: string[], name?: string): string {
+	const query = name ? `?${new URLSearchParams({ name })}` : "";
+	return `${origin}/og/${codes.join(".")}.png${query}`;
+}
+
 // Link previews don't run JS, so shared maps get their stats in the HTML here
 export function shareMeta(
 	html: string,
+	url: URL,
 	visited: string,
 	name?: string,
 ): string {
-	const count = new Set(
-		visited
-			.toUpperCase()
-			.split(".")
-			.filter((code) => UN_STATES.has(code)),
-	).size;
+	const codes = [...new Set(visited.toUpperCase().split("."))]
+		.filter((code) => /^[A-Z]{2}$/.test(code))
+		.sort();
+	const count = codes.filter((code) => UN_STATES.has(code)).length;
 	if (count === 0) return html;
 	const percentage = ((count / UN_STATES.size) * 100).toFixed(1);
 	const title = `${count} ${count === 1 ? "country" : "countries"}, ${percentage}% of the world`;
-	const who = name ? `${escapeAttr(name)}'s` : "they've";
-	return html
-		.replace(/(property="og:title" content=")[^"]*/, `$1${title}`)
-		.replace(
-			/(property="og:description" content=")[^"]*/,
-			// A function, so a "$" in the name isn't read as a replacement pattern
-			(_, start) => `${start}See where ${who} been on Been.`,
-		);
+	const who = name ? `${name}'s` : "they've";
+	return Object.entries({
+		"og:title": title,
+		"og:description": `See where ${who} been on Been.`,
+		"og:image": imageUrl(url.origin, codes, name),
+		"og:image:alt": `World map: ${title}`,
+	}).reduce(
+		(page, [property, content]) => setMeta(page, property, content),
+		html,
+	);
 }
