@@ -1,5 +1,6 @@
 import { getCodes, getName } from "country-list";
 import type { CountryCode } from "../types";
+import { COUNTRY_ALIASES } from "./countryAliases";
 import { UN_STATES } from "./unStates";
 
 export { UN_STATES };
@@ -44,19 +45,57 @@ export function getNativeName(code: CountryCode): NativeName | null {
 	return native;
 }
 
-export function filterCountries(
-	codes: CountryCode[],
-	search: string,
-): CountryCode[] {
-	const term = search.toLowerCase();
-	return codes.filter((code) =>
-		[
+// So names compare alike however they're typed: no case, accents or punctuation
+const normalise = (text: string) =>
+	text
+		.toLowerCase()
+		.normalize("NFD")
+		.replace(/\p{Diacritic}|[.'’]/gu, "")
+		.replace(/[^\p{L}\p{M}\p{N}]+/gu, " ")
+		.trim();
+
+const searchNames = new Map<CountryCode, string[]>();
+
+function getSearchNames(code: CountryCode): string[] {
+	let names = searchNames.get(code);
+	if (!names) {
+		names = [
 			code,
 			getCountryName(code),
 			getName(code) ?? "",
 			getNativeName(code)?.name ?? "",
-		].some((name) => name.toLowerCase().includes(term)),
-	);
+			...(COUNTRY_ALIASES[code] ?? []),
+		].map(normalise);
+		searchNames.set(code, names);
+	}
+	return names;
+}
+
+// Lower is better: the whole name, its start, the start of a later word, anywhere
+function matchRank(name: string, term: string): number {
+	if (name === term) return 0;
+	if (name.startsWith(term)) return 1;
+	if (name.includes(` ${term}`)) return 2;
+	return name.includes(term) ? 3 : Number.POSITIVE_INFINITY;
+}
+
+// Best match first: Enter in the search box picks the top one
+export function filterCountries(
+	codes: CountryCode[],
+	search: string,
+): CountryCode[] {
+	const term = normalise(search);
+	if (!term) return [];
+	return codes
+		.map((code) => ({
+			code,
+			rank: Math.min(
+				...getSearchNames(code).map((name) => matchRank(name, term)),
+			),
+		}))
+		.filter(({ rank }) => Number.isFinite(rank))
+		.sort((a, b) => a.rank - b.rank)
+		.map(({ code }) => code);
 }
 
 export function sortByName(codes: CountryCode[]): CountryCode[] {
