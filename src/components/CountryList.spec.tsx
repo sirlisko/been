@@ -10,27 +10,27 @@ const fr = "FR" as CountryCode;
 
 describe("CountryList", () => {
 	it("renders country names sorted alphabetically", () => {
-		render(<CountryList countries={[us, fr]} onToggle={vi.fn()} />);
+		render(<CountryList countries={[us, fr]} onOpen={vi.fn()} />);
 		expect(
 			screen.getAllByRole("button").map((b) => b.getAttribute("aria-label")),
-		).toEqual(["Remove France", "Remove United States"]);
+		).toEqual(["Edit France", "Edit United States"]);
 	});
 
 	it("renders nothing when the list is empty", () => {
 		const { container } = render(
-			<CountryList countries={[]} onToggle={vi.fn()} />,
+			<CountryList countries={[]} onOpen={vi.fn()} />,
 		);
 		expect(container.querySelectorAll("button")).toHaveLength(0);
 	});
 
-	it("calls onToggle with the clicked country", async () => {
-		const onToggle = vi.fn();
-		render(<CountryList countries={[us, fr]} onToggle={onToggle} />);
+	it("calls onOpen with the clicked country", async () => {
+		const onOpen = vi.fn();
+		render(<CountryList countries={[us, fr]} onOpen={onOpen} />);
 		await userEvent.click(screen.getByRole("button", { name: /france/i }));
-		expect(onToggle).toHaveBeenCalledExactlyOnceWith(fr);
+		expect(onOpen).toHaveBeenCalledExactlyOnceWith(fr);
 	});
 
-	it("is read-only without onToggle", () => {
+	it("is read-only without onOpen", () => {
 		render(<CountryList countries={[us]} />);
 		expect(
 			screen.getByRole("button", { name: "United States" }),
@@ -43,6 +43,21 @@ describe("CountryList", () => {
 		expect(screen.getByText("Japan")).toBeInTheDocument();
 		// Same in English: no second name underneath
 		expect(screen.getAllByText("France")).toHaveLength(1);
+	});
+
+	it("writes the years under the stamps that have them", () => {
+		render(<CountryList countries={[fr, us]} years={{ FR: [2016, 2019] }} />);
+		expect(screen.getByText("2016, 2019")).toBeInTheDocument();
+		expect(
+			screen.getByRole("button", { name: "France, 2016, 2019" }),
+		).toBeInTheDocument();
+	});
+
+	it("shortens a long list of years to the last two", () => {
+		render(
+			<CountryList countries={[fr]} years={{ FR: [2011, 2014, 2022, 2024] }} />,
+		);
+		expect(screen.getByText("… 2022, 2024")).toBeInTheDocument();
 	});
 
 	it("ends with an extra cell when given one", () => {

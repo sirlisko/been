@@ -1,6 +1,6 @@
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, vi } from "vitest";
+import { beforeEach, describe, vi } from "vitest";
 
 const { authCallback, db } = vi.hoisted(() => ({
 	authCallback: { current: null as null | ((e: string, s: unknown) => void) },
@@ -8,6 +8,8 @@ const { authCallback, db } = vi.hoisted(() => ({
 		loadCountries: vi.fn(),
 		addCountries: vi.fn(),
 		removeCountry: vi.fn(),
+		addYears: vi.fn(),
+		removeYear: vi.fn(),
 		loadProfile: vi.fn(),
 	},
 }));
@@ -84,7 +86,7 @@ it("saves to localStorage when signed out", async () => {
 });
 
 it("adds a single country for signed-in users", async () => {
-	db.loadCountries.mockResolvedValue(["FR"]);
+	db.loadCountries.mockResolvedValue({ codes: ["FR"], years: {} });
 	db.addCountries.mockResolvedValue(undefined);
 	render(<App />);
 	await signIn();
@@ -105,7 +107,7 @@ it("blocks saving when the account's countries failed to load", async () => {
 });
 
 it("keeps editing open while the tab's return refreshes the list", async () => {
-	db.loadCountries.mockResolvedValue(["FR"]);
+	db.loadCountries.mockResolvedValue({ codes: ["FR"], years: {} });
 	db.addCountries.mockResolvedValue(undefined);
 	render(<App />);
 	await signIn();
@@ -118,19 +120,19 @@ it("keeps editing open while the tab's return refreshes the list", async () => {
 });
 
 it("keeps the loaded stamps when the tab comes back offline", async () => {
-	db.loadCountries.mockResolvedValue(["FR"]);
+	db.loadCountries.mockResolvedValue({ codes: ["FR"], years: {} });
 	render(<App />);
 	await signIn();
 	db.loadCountries.mockRejectedValue(new Error("offline"));
 	await refocus();
 	expect(screen.queryByRole("alert")).toBeNull();
 	expect(
-		screen.getByRole("button", { name: "Remove France" }),
+		screen.getByRole("button", { name: "Edit France" }),
 	).toBeInTheDocument();
 });
 
 it("keeps a stamp still being saved when the tab comes back", async () => {
-	db.loadCountries.mockResolvedValue(["FR"]);
+	db.loadCountries.mockResolvedValue({ codes: ["FR"], years: {} });
 	let saved = () => {};
 	db.addCountries.mockReturnValue(
 		new Promise<void>((resolve) => {
@@ -143,7 +145,7 @@ it("keeps a stamp still being saved when the tab comes back", async () => {
 	await refocus();
 	await act(async () => saved());
 	expect(
-		screen.getByRole("button", { name: "Remove Italy" }),
+		screen.getByRole("button", { name: "Edit Italy" }),
 	).toBeInTheDocument();
 });
 
@@ -152,11 +154,11 @@ it("retries a failed load when the tab comes back", async () => {
 	render(<App />);
 	await signIn();
 	expect(screen.getByRole("alert")).toBeInTheDocument();
-	db.loadCountries.mockResolvedValue(["FR"]);
+	db.loadCountries.mockResolvedValue({ codes: ["FR"], years: {} });
 	await refocus();
 	expect(screen.queryByRole("alert")).toBeNull();
 	expect(
-		screen.getByRole("button", { name: "Remove France" }),
+		screen.getByRole("button", { name: "Edit France" }),
 	).toBeInTheDocument();
 });
 
@@ -210,15 +212,15 @@ it("shows the account's cached countries while the session is restored", async (
 	localStorage.setItem("accountCountries", '["IT","FR"]');
 	render(<App />);
 	expect(
-		screen.getByRole("button", { name: "Remove Italy" }),
+		screen.getByRole("button", { name: "Edit Italy" }),
 	).toBeInTheDocument();
 	await signedOut();
-	expect(screen.queryByRole("button", { name: "Remove Italy" })).toBeNull();
+	expect(screen.queryByRole("button", { name: "Edit Italy" })).toBeNull();
 	expect(localStorage.getItem("accountCountries")).toBeNull();
 });
 
 it("caches the account's countries once loaded", async () => {
-	db.loadCountries.mockResolvedValue(["JP"]);
+	db.loadCountries.mockResolvedValue({ codes: ["JP"], years: {} });
 	render(<App />);
 	await signIn();
 	expect(localStorage.getItem("accountCountries")).toBe('["JP"]');
@@ -235,7 +237,7 @@ it("undoes the last stamp from the toast", async () => {
 });
 
 it("saves a quick add then remove in order", async () => {
-	db.loadCountries.mockResolvedValue([]);
+	db.loadCountries.mockResolvedValue({ codes: [], years: {} });
 	let finishAdd = () => {};
 	db.addCountries.mockReturnValue(
 		new Promise<void>((resolve) => {
@@ -246,7 +248,8 @@ it("saves a quick add then remove in order", async () => {
 	render(<App />);
 	await signIn();
 	await userEvent.type(screen.getByRole("combobox"), "italy{Enter}");
-	await userEvent.click(screen.getByRole("button", { name: "Remove Italy" }));
+	await userEvent.click(screen.getByRole("button", { name: "Edit Italy" }));
+	await userEvent.click(screen.getByRole("button", { name: "Remove stamp" }));
 	expect(db.removeCountry).not.toHaveBeenCalled();
 	await act(async () => finishAdd());
 	expect(db.removeCountry).toHaveBeenCalledWith("user-1", "IT");
@@ -254,7 +257,7 @@ it("saves a quick add then remove in order", async () => {
 
 it("shares /@username when the profile is public", async () => {
 	const user = userEvent.setup();
-	db.loadCountries.mockResolvedValue(["IT", "FR"]);
+	db.loadCountries.mockResolvedValue({ codes: ["IT", "FR"], years: {} });
 	db.loadProfile.mockResolvedValue({ username: "ada", isPublic: true });
 	render(<App />);
 	await signIn();
@@ -264,7 +267,7 @@ it("shares /@username when the profile is public", async () => {
 
 it("shares a snapshot link when the profile is private", async () => {
 	const user = userEvent.setup();
-	db.loadCountries.mockResolvedValue(["IT", "FR"]);
+	db.loadCountries.mockResolvedValue({ codes: ["IT", "FR"], years: {} });
 	db.loadProfile.mockResolvedValue({ username: "ada", isPublic: false });
 	render(<App />);
 	await signIn();
@@ -334,4 +337,108 @@ it("remembers a manual dark mode choice", async () => {
 		screen.getByRole("button", { name: "Switch to light mode" }),
 	).toBeInTheDocument();
 	delete document.documentElement.dataset.theme;
+});
+
+const openItaly = () =>
+	userEvent.click(screen.getByRole("button", { name: /^Edit Italy/ }));
+const addYear = async (year: string) => {
+	await userEvent.type(screen.getByLabelText("Year"), year);
+	await userEvent.click(screen.getByRole("button", { name: "Add year" }));
+};
+
+describe("years", () => {
+	it("keeps them in the browser when signed out, oldest first", async () => {
+		localStorage.setItem("visitedCountries", '["IT"]');
+		render(<App />);
+		await signedOut();
+		await openItaly();
+		await addYear("2019");
+		await addYear("2016");
+		await addYear("2019");
+		expect(localStorage.getItem("visitYears")).toBe('{"IT":[2016,2019]}');
+		await userEvent.click(screen.getByRole("button", { name: "Remove 2019" }));
+		expect(localStorage.getItem("visitYears")).toBe('{"IT":[2016]}');
+	});
+
+	it("saves each one to the account", async () => {
+		db.loadCountries.mockResolvedValue({
+			codes: ["IT"],
+			years: { IT: [2016] },
+		});
+		db.addYears.mockResolvedValue(undefined);
+		db.removeYear.mockResolvedValue(undefined);
+		render(<App />);
+		await signIn();
+		await openItaly();
+		await addYear("2019");
+		expect(db.addYears).toHaveBeenCalledWith("user-1", { IT: [2019] });
+		await userEvent.click(screen.getByRole("button", { name: "Remove 2016" }));
+		expect(db.removeYear).toHaveBeenCalledWith("user-1", "IT", 2016);
+		expect(localStorage.getItem("accountYears")).toBe('{"IT":[2019]}');
+	});
+
+	it("takes back a year that couldn't be saved and says so", async () => {
+		db.loadCountries.mockResolvedValue({
+			codes: ["IT"],
+			years: { IT: [2016] },
+		});
+		db.addYears.mockRejectedValue(new Error("offline"));
+		render(<App />);
+		await signIn();
+		await openItaly();
+		await addYear("2019");
+		expect(screen.getByRole("alert")).toHaveTextContent(
+			"Couldn't save the year for Italy",
+		);
+		expect(screen.queryByRole("button", { name: "Remove 2019" })).toBeNull();
+		expect(
+			screen.getByRole("button", { name: "Remove 2016" }),
+		).toBeInTheDocument();
+	});
+
+	it("brings them back when removing a stamp is undone", async () => {
+		db.loadCountries.mockResolvedValue({
+			codes: ["IT"],
+			years: { IT: [2016] },
+		});
+		db.addCountries.mockResolvedValue(undefined);
+		db.addYears.mockResolvedValue(undefined);
+		db.removeCountry.mockResolvedValue(undefined);
+		render(<App />);
+		await signIn();
+		await openItaly();
+		await userEvent.click(screen.getByRole("button", { name: "Remove stamp" }));
+		expect(screen.queryByRole("button", { name: /^Edit Italy/ })).toBeNull();
+		await userEvent.click(screen.getByRole("button", { name: "Undo" }));
+		expect(
+			screen.getByRole("button", { name: "Edit Italy, 2016" }),
+		).toBeInTheDocument();
+		expect(db.addYears).toHaveBeenCalledWith("user-1", { IT: [2016] });
+	});
+
+	it("moves them to the account on sign-in, without ones left by removed stamps", async () => {
+		localStorage.setItem("visitedCountries", '["IT"]');
+		localStorage.setItem("visitYears", '{"IT":[2016],"JP":[2001]}');
+		db.addCountries.mockResolvedValue(undefined);
+		db.addYears.mockResolvedValue(undefined);
+		db.loadCountries.mockResolvedValue({
+			codes: ["IT"],
+			years: { IT: [2016] },
+		});
+		render(<App />);
+		await signIn();
+		expect(db.addYears).toHaveBeenCalledWith("user-1", { IT: [2016] });
+		expect(localStorage.getItem("visitYears")).toBeNull();
+	});
+
+	it("keeps the local ones when moving them fails", async () => {
+		localStorage.setItem("visitedCountries", '["IT"]');
+		localStorage.setItem("visitYears", '{"IT":[2016]}');
+		db.addCountries.mockResolvedValue(undefined);
+		db.addYears.mockRejectedValue(new Error("offline"));
+		render(<App />);
+		await signIn();
+		expect(localStorage.getItem("visitedCountries")).toBe('["IT"]');
+		expect(localStorage.getItem("visitYears")).toBe('{"IT":[2016]}');
+	});
 });

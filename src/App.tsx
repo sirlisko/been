@@ -9,6 +9,7 @@ import Page, {
 	primaryButtonClass,
 	secondaryButtonClass,
 } from "./components/Page";
+import StampModal from "./components/StampModal";
 import StampStylePicker from "./components/StampStylePicker";
 import Stats from "./components/Stats";
 import WorldMap from "./components/WorldMap";
@@ -29,7 +30,8 @@ import {
 import { useFlags } from "./utils/flagArt";
 import { type StampStyle, needsFlags, printingOpen } from "./utils/poster";
 type Notice = { text: string; error?: boolean };
-type Toggled = { code: CountryCode; adding: boolean };
+// `years` are the ones a removed stamp had, so undoing brings them back
+type Toggled = { code: CountryCode; adding: boolean; years?: number[] };
 
 const NUDGE_KEY = "signInNudgeDismissed";
 // Enough stamps that losing them to a cleared browser would hurt
@@ -43,6 +45,7 @@ const App = () => {
 	const [stampStyle, setStampStyle] = useState(storedStampStyle);
 	const [showAuth, setShowAuth] = useState(false);
 	const [showAccount, setShowAccount] = useState(false);
+	const [opened, setOpened] = useState<CountryCode | null>(null);
 	const [toggled, setToggled] = useState<Toggled | null>(null);
 	const [notice, setNotice] = useState<Notice | null>(null);
 	const [nudgeDismissed, setNudgeDismissed] = useState(() => {
@@ -56,15 +59,24 @@ const App = () => {
 	const [sharedMap, setSharedMap] = useState(readSharedMap);
 	const bannerRef = useRef<HTMLDivElement>(null);
 	const signedOutText = useRef(SIGNED_OUT);
-	const { user, profile, setProfile, countries, remote, retry, toggle } =
-		useCountries({
-			onSignedIn: () => setShowAuth(false),
-			onSignedOut: () => {
-				setShowAccount(false);
-				setNotice({ text: signedOutText.current });
-				signedOutText.current = SIGNED_OUT;
-			},
-		});
+	const {
+		user,
+		profile,
+		setProfile,
+		countries,
+		years,
+		remote,
+		retry,
+		toggle,
+		toggleYear,
+	} = useCountries({
+		onSignedIn: () => setShowAuth(false),
+		onSignedOut: () => {
+			setShowAccount(false);
+			setNotice({ text: signedOutText.current });
+			signedOutText.current = SIGNED_OUT;
+		},
+	});
 	const flags = useFlags(countries, needsFlags(stampStyle));
 
 	useEffect(() => {
@@ -97,13 +109,13 @@ const App = () => {
 		saveStampStyle(style);
 	};
 
-	const toggleCountry = async (code: CountryCode) => {
+	const toggleCountry = async (code: CountryCode, restored?: number[]) => {
 		if (remote !== "ok") return;
 		const adding = !countries.includes(code);
 		const next = adding
 			? [...countries, code]
 			: countries.filter((c) => c !== code);
-		setToggled({ code, adding });
+		setToggled({ code, adding, years: years[code] });
 		const before = completedTitles(countries);
 		const after = completedTitles(next);
 		const gained = [...after].find((t) => !before.has(t));
@@ -111,7 +123,7 @@ const App = () => {
 			(shown) => gained ?? (shown && after.has(shown) ? shown : null),
 		);
 		try {
-			await toggle(code);
+			await toggle(code, restored);
 			if (user) setNotice(null);
 		} catch (e) {
 			console.error("Save failed:", e);
@@ -124,9 +136,28 @@ const App = () => {
 		}
 	};
 
+	const changeYear = async (code: CountryCode, year: number) => {
+		if (remote !== "ok") return;
+		try {
+			await toggleYear(code, year);
+			if (user) setNotice(null);
+		} catch (e) {
+			console.error("Save failed:", e);
+			setNotice({
+				text: `Couldn't save the year for ${getCountryName(code)}, please try again.`,
+				error: true,
+			});
+		}
+	};
+
+	const openStamp = (code: CountryCode) => {
+		setNotice(null);
+		setOpened(code);
+	};
+
 	const undo = () => {
 		if (!toggled) return;
-		toggleCountry(toggled.code);
+		toggleCountry(toggled.code, toggled.years);
 		setToggled(null);
 	};
 
@@ -225,6 +256,21 @@ const App = () => {
 					onProfileChange={setProfile}
 					onClose={() => setShowAccount(false)}
 					onDelete={deleteAccount}
+				/>
+			)}
+			{opened && countries.includes(opened) && (
+				<StampModal
+					code={opened}
+					style={stampStyle}
+					flag={flags?.[opened]}
+					years={years[opened] ?? []}
+					error={notice?.error ? notice.text : undefined}
+					onToggleYear={(year) => changeYear(opened, year)}
+					onRemove={() => {
+						setOpened(null);
+						toggleCountry(opened);
+					}}
+					onClose={() => setOpened(null)}
 				/>
 			)}
 
@@ -411,7 +457,7 @@ const App = () => {
 						</h2>
 						{countries.length > 0 && (
 							<span className="text-sm text-muted">
-								Tap a stamp to remove it
+								Tap a stamp to add the years you went, or remove it
 							</span>
 						)}
 					</div>
@@ -437,7 +483,8 @@ const App = () => {
 							countries={countries}
 							style={stampStyle}
 							flags={flags}
-							onToggle={toggleCountry}
+							years={years}
+							onOpen={openStamp}
 							after={
 								<button
 									type="button"

@@ -1,18 +1,24 @@
 import type { User } from "@supabase/supabase-js";
 import { useEffect, useRef, useState } from "react";
-import type { CountryCode } from "../types";
+import type { CountryCode, Years } from "../types";
 import {
 	type Profile,
 	addCountries,
+	addYears,
 	loadCountries,
 	loadProfile,
 	removeCountry,
+	removeYear,
 } from "./countriesDB";
 import {
 	ACCOUNT_CACHE_KEY,
+	ACCOUNT_YEARS_KEY,
 	readLocalCountries,
+	readLocalYears,
 	readOwnCountries,
+	readOwnYears,
 	writeLocalCountries,
+	writeLocalYears,
 } from "./localCountries";
 import { supabase } from "./supabase";
 
@@ -22,12 +28,22 @@ interface Options {
 	onSignedOut: () => void;
 }
 
-// The visitor's countries: in the browser when signed out, in their account
-// when signed in
+function withYears(years: Years, code: CountryCode, list: number[]): Years {
+	const { [code]: _, ...rest } = years;
+	return list.length > 0 ? { ...rest, [code]: list } : rest;
+}
+
+const plus = (list: number[], year: number) =>
+	[...new Set([...list, year])].sort((a, b) => a - b);
+const minus = (list: number[], year: number) => list.filter((y) => y !== year);
+
+// The visitor's countries and the years they went: in the browser when signed
+// out, in their account when signed in
 export function useCountries({ onSignedIn, onSignedOut }: Options) {
 	const [user, setUser] = useState<User | null>(null);
 	const [profile, setProfile] = useState<Profile | null>(null);
 	const [countries, setCountries] = useState<CountryCode[]>(readOwnCountries);
+	const [years, setYears] = useState<Years>(readOwnYears);
 	// Editing is blocked unless the account's list loaded: saving on top of a
 	// failed load would make the UI disagree with what's stored.
 	// Starts loading until the stored session is known.
@@ -39,6 +55,19 @@ export function useCountries({ onSignedIn, onSignedOut }: Options) {
 	// The account whose list is loading or loaded; null lets the next sign-in event load it
 	const syncedUser = useRef<string | null>(null);
 
+	const show = (loaded: { codes: CountryCode[]; years: Years }) => {
+		setCountries(loaded.codes);
+		setYears(loaded.years);
+	};
+
+	const showSignedOut = () => {
+		writeLocalCountries([], ACCOUNT_CACHE_KEY);
+		writeLocalYears({}, ACCOUNT_YEARS_KEY);
+		const codes = readLocalCountries();
+		show({ codes, years: readLocalYears(codes) });
+		setRemote("ok");
+	};
+
 	const syncUser = async (signedIn: User) => {
 		syncedUser.current = signedIn.id;
 		setUser(signedIn);
@@ -48,14 +77,16 @@ export function useCountries({ onSignedIn, onSignedOut }: Options) {
 			const local = readLocalCountries();
 			if (local.length > 0) {
 				await addCountries(signedIn.id, local);
+				await addYears(signedIn.id, readLocalYears(local));
 				writeLocalCountries([]);
+				writeLocalYears({});
 			}
-			const [codes, loadedProfile] = await Promise.all([
+			const [loaded, loadedProfile] = await Promise.all([
 				loadCountries(signedIn.id),
 				// Without it sharing falls back to a link with the codes, so don't block on it
 				loadProfile(signedIn.id).catch(() => null),
 			]);
-			setCountries(codes);
+			show(loaded);
 			setProfile(loadedProfile);
 			setRemote("ok");
 		} catch (e) {
@@ -65,7 +96,7 @@ export function useCountries({ onSignedIn, onSignedOut }: Options) {
 		}
 	};
 
-	// biome-ignore lint/correctness/useExhaustiveDependencies: syncUser and the callbacks only touch state setters and refs
+	// biome-ignore lint/correctness/useExhaustiveDependencies: these functions only touch state setters and refs
 	useEffect(() => {
 		if (!supabase) return;
 		const { data } = supabase.auth.onAuthStateChange((event, session) => {
@@ -73,11 +104,9 @@ export function useCountries({ onSignedIn, onSignedOut }: Options) {
 			setTimeout(() => {
 				if (event === "SIGNED_OUT") {
 					syncedUser.current = null;
-					writeLocalCountries([], ACCOUNT_CACHE_KEY);
 					setUser(null);
 					setProfile(null);
-					setRemote("ok");
-					setCountries(readLocalCountries());
+					showSignedOut();
 					onSignedOut();
 				} else if (
 					(event === "INITIAL_SESSION" || event === "SIGNED_IN") &&
@@ -87,9 +116,7 @@ export function useCountries({ onSignedIn, onSignedOut }: Options) {
 					// visibility refresh below covers that without pausing edits
 					if (syncedUser.current !== session.user.id) syncUser(session.user);
 				} else if (event === "INITIAL_SESSION") {
-					writeLocalCountries([], ACCOUNT_CACHE_KEY);
-					setCountries(readLocalCountries());
-					setRemote("ok");
+					showSignedOut();
 				}
 			}, 0);
 		});
@@ -99,8 +126,9 @@ export function useCountries({ onSignedIn, onSignedOut }: Options) {
 	useEffect(() => {
 		if (user && remote === "ok") {
 			writeLocalCountries(countries, ACCOUNT_CACHE_KEY);
+			writeLocalYears(years, ACCOUNT_YEARS_KEY);
 		}
-	}, [user, remote, countries]);
+	}, [user, remote, countries, years]);
 
 	// Pick up changes made on another device while this tab was in the background
 	useEffect(() => {
@@ -109,7 +137,9 @@ export function useCountries({ onSignedIn, onSignedOut }: Options) {
 			if (document.visibilityState !== "visible") return;
 			try {
 				const latest = await loadCountries(user.id);
-				if (saves.current.size === 0) setCountries(latest);
+				if (saves.current.size > 0) return;
+				setCountries(latest.codes);
+				setYears(latest.years);
 			} catch {}
 		};
 		document.addEventListener("visibilitychange", refresh);
@@ -128,25 +158,66 @@ export function useCountries({ onSignedIn, onSignedOut }: Options) {
 		}
 	};
 
-	// Shows the change at once; rejects after rolling it back if it can't be saved
-	const toggle = async (code: CountryCode) => {
+	// These show the change at once, and reject after rolling it back if it
+	// can't be saved.
+	// `restored` brings back a removed stamp's years with it
+	const toggle = async (code: CountryCode, restored: number[] = []) => {
 		const adding = !countries.includes(code);
 		const next = adding
 			? [...countries, code]
 			: countries.filter((c) => c !== code);
+		const nextYears = withYears(years, code, restored);
+		const removed = years[code] ?? [];
 		setCountries(next);
+		setYears(nextYears);
 		if (!user) {
 			writeLocalCountries(next);
+			writeLocalYears(nextYears);
 			return;
 		}
 		try {
-			await queueSave(code, () =>
-				adding ? addCountries(user.id, [code]) : removeCountry(user.id, code),
-			);
+			await queueSave(code, async () => {
+				if (!adding) return removeCountry(user.id, code);
+				await addCountries(user.id, [code]);
+				await addYears(user.id, { [code]: restored });
+			});
 		} catch (e) {
 			setCountries((current) => {
 				const without = current.filter((c) => c !== code);
 				return adding ? without : [...without, code];
+			});
+			setYears((current) => withYears(current, code, adding ? [] : removed));
+			throw e;
+		}
+	};
+
+	const toggleYear = async (code: CountryCode, year: number) => {
+		const list = years[code] ?? [];
+		const adding = !list.includes(year);
+		const next = withYears(
+			years,
+			code,
+			adding ? plus(list, year) : minus(list, year),
+		);
+		setYears(next);
+		if (!user) {
+			writeLocalYears(next);
+			return;
+		}
+		try {
+			await queueSave(code, () =>
+				adding
+					? addYears(user.id, { [code]: [year] })
+					: removeYear(user.id, code, year),
+			);
+		} catch (e) {
+			setYears((current) => {
+				const now = current[code] ?? [];
+				return withYears(
+					current,
+					code,
+					adding ? minus(now, year) : plus(now, year),
+				);
 			});
 			throw e;
 		}
@@ -156,5 +227,15 @@ export function useCountries({ onSignedIn, onSignedOut }: Options) {
 		if (user) syncUser(user);
 	};
 
-	return { user, profile, setProfile, countries, remote, retry, toggle };
+	return {
+		user,
+		profile,
+		setProfile,
+		countries,
+		years,
+		remote,
+		retry,
+		toggle,
+		toggleYear,
+	};
 }
