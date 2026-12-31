@@ -1,3 +1,4 @@
+import { vi } from "vitest";
 import type { CountryCode } from "../types";
 import { loadFlags, parseFlag } from "./flagArt";
 
@@ -16,4 +17,20 @@ it("loads the poster's flags and skips codes without one", async () => {
 	const flags = await loadFlags(["IT", "ZZ"] as CountryCode[]);
 	expect(flags["IT" as CountryCode]?.body).toContain("#009246");
 	expect(flags).not.toHaveProperty("ZZ");
+});
+
+it("downloads a flag again after a failed attempt", async () => {
+	const file = vi
+		.fn()
+		.mockRejectedValueOnce(new Error("offline"))
+		.mockResolvedValue('<svg viewBox="0 0 4 3"><path d="M0 0h1"/></svg>');
+	vi.resetModules();
+	vi.doMock("./flagFiles", () => ({
+		FLAG_FILES: { "/node_modules/flag-icons/flags/4x3/fr.svg": file },
+	}));
+	const { loadFlags } = await import("./flagArt");
+	const codes = ["FR"] as CountryCode[];
+	await expect(loadFlags(codes)).rejects.toThrow("offline");
+	expect(await loadFlags(codes)).toHaveProperty("FR");
+	vi.doUnmock("./flagFiles");
 });
