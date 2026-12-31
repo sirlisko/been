@@ -43,6 +43,7 @@ export default async (
 	return new Response(
 		shareMeta(
 			await response.text(),
+			url,
 			visited,
 			username ?? parseShareName(url.searchParams.get("name")),
 		),
