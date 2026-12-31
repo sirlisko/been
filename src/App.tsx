@@ -1,4 +1,3 @@
-import type { User } from "@supabase/supabase-js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import AccountModal from "./components/AccountModal";
 import AuthModal from "./components/AuthModal";
@@ -13,23 +12,10 @@ import Page, {
 import StampStylePicker from "./components/StampStylePicker";
 import Stats from "./components/Stats";
 import WorldMap from "./components/WorldMap";
-import {
-	type Profile,
-	addCountries,
-	loadCountries,
-	loadProfile,
-	removeCountry,
-} from "./lib/countriesDB";
-import {
-	ACCOUNT_CACHE_KEY,
-	forgetSharedMap,
-	readLocalCountries,
-	readOwnCountries,
-	readSharedMap,
-	writeLocalCountries,
-} from "./lib/localCountries";
+import { forgetSharedMap, readSharedMap } from "./lib/localCountries";
 import { saveStampStyle, storedStampStyle } from "./lib/stampStyle";
 import { supabase } from "./lib/supabase";
+import { useCountries } from "./lib/useCountries";
 import type { CountryCode } from "./types";
 import { completedTitles } from "./utils/collections";
 import {
@@ -53,18 +39,8 @@ const SIGNED_OUT = "Signed out. Your countries are saved to your account.";
 const errorClass = "m-0 text-sm font-semibold text-red";
 
 const App = () => {
-	const [user, setUser] = useState<User | null>(null);
-	const [profile, setProfile] = useState<Profile | null>(null);
-	const [countries, setCountries] = useState<CountryCode[]>(readOwnCountries);
-	// Editing is blocked unless the account's list loaded: saving on top of a
-	// failed load would make the UI disagree with what's stored.
-	// Starts loading until the stored session is known.
-	const [remote, setRemote] = useState<"loading" | "ok" | "failed">(
-		supabase ? "loading" : "ok",
-	);
 	const [search, setSearch] = useState("");
 	const [stampStyle, setStampStyle] = useState(storedStampStyle);
-	const flags = useFlags(countries, needsFlags(stampStyle));
 	const [showAuth, setShowAuth] = useState(false);
 	const [showAccount, setShowAccount] = useState(false);
 	const [toggled, setToggled] = useState<Toggled | null>(null);
@@ -79,11 +55,17 @@ const App = () => {
 	const [justCompleted, setJustCompleted] = useState<string | null>(null);
 	const [sharedMap, setSharedMap] = useState(readSharedMap);
 	const bannerRef = useRef<HTMLDivElement>(null);
-	// Saves per country run in order, so a quick add+remove can't land reversed
-	const saves = useRef(new Map<CountryCode, Promise<void>>());
 	const signedOutText = useRef(SIGNED_OUT);
-	// The account whose list is loading or loaded; null lets the next sign-in event load it
-	const syncedUser = useRef<string | null>(null);
+	const { user, profile, setProfile, countries, remote, retry, toggle } =
+		useCountries({
+			onSignedIn: () => setShowAuth(false),
+			onSignedOut: () => {
+				setShowAccount(false);
+				setNotice({ text: signedOutText.current });
+				signedOutText.current = SIGNED_OUT;
+			},
+		});
+	const flags = useFlags(countries, needsFlags(stampStyle));
 
 	useEffect(() => {
 		if (!toggled) return;
@@ -110,85 +92,6 @@ const App = () => {
 		};
 	}, [justCompleted]);
 
-	const syncUser = async (signedIn: User) => {
-		syncedUser.current = signedIn.id;
-		setUser(signedIn);
-		setShowAuth(false);
-		setRemote("loading");
-		try {
-			const local = readLocalCountries();
-			if (local.length > 0) {
-				await addCountries(signedIn.id, local);
-				writeLocalCountries([]);
-			}
-			const [codes, loadedProfile] = await Promise.all([
-				loadCountries(signedIn.id),
-				// Without it sharing falls back to a link with the codes, so don't block on it
-				loadProfile(signedIn.id).catch(() => null),
-			]);
-			setCountries(codes);
-			setProfile(loadedProfile);
-			setRemote("ok");
-		} catch (e) {
-			console.error("Sync failed:", e);
-			syncedUser.current = null;
-			setRemote("failed");
-		}
-	};
-
-	// biome-ignore lint/correctness/useExhaustiveDependencies: syncUser only touches state setters
-	useEffect(() => {
-		if (!supabase) return;
-		const { data } = supabase.auth.onAuthStateChange((event, session) => {
-			// Deferred: awaiting supabase calls inside this callback can deadlock the auth lock.
-			setTimeout(() => {
-				if (event === "SIGNED_OUT") {
-					syncedUser.current = null;
-					writeLocalCountries([], ACCOUNT_CACHE_KEY);
-					setUser(null);
-					setProfile(null);
-					setShowAccount(false);
-					setRemote("ok");
-					setCountries(readLocalCountries());
-					setNotice({ text: signedOutText.current });
-					signedOutText.current = SIGNED_OUT;
-				} else if (
-					(event === "INITIAL_SESSION" || event === "SIGNED_IN") &&
-					session
-				) {
-					// Supabase repeats SIGNED_IN whenever the tab regains focus; the
-					// visibility refresh below covers that without pausing edits
-					if (syncedUser.current !== session.user.id) syncUser(session.user);
-				} else if (event === "INITIAL_SESSION") {
-					writeLocalCountries([], ACCOUNT_CACHE_KEY);
-					setCountries(readLocalCountries());
-					setRemote("ok");
-				}
-			}, 0);
-		});
-		return () => data.subscription.unsubscribe();
-	}, []);
-
-	useEffect(() => {
-		if (user && remote === "ok") {
-			writeLocalCountries(countries, ACCOUNT_CACHE_KEY);
-		}
-	}, [user, remote, countries]);
-
-	// Pick up changes made on another device while this tab was in the background
-	useEffect(() => {
-		if (!user || remote !== "ok") return;
-		const refresh = async () => {
-			if (document.visibilityState !== "visible") return;
-			try {
-				const latest = await loadCountries(user.id);
-				if (saves.current.size === 0) setCountries(latest);
-			} catch {}
-		};
-		document.addEventListener("visibilitychange", refresh);
-		return () => document.removeEventListener("visibilitychange", refresh);
-	}, [user, remote]);
-
 	const changeStampStyle = (style: StampStyle) => {
 		setStampStyle(style);
 		saveStampStyle(style);
@@ -200,7 +103,6 @@ const App = () => {
 		const next = adding
 			? [...countries, code]
 			: countries.filter((c) => c !== code);
-		setCountries(next);
 		setToggled({ code, adding });
 		const before = completedTitles(countries);
 		const after = completedTitles(next);
@@ -208,34 +110,17 @@ const App = () => {
 		setJustCompleted(
 			(shown) => gained ?? (shown && after.has(shown) ? shown : null),
 		);
-
-		if (!user) {
-			writeLocalCountries(next);
-			return;
-		}
-		const save = (saves.current.get(code) ?? Promise.resolve())
-			.catch(() => {})
-			.then(() =>
-				adding ? addCountries(user.id, [code]) : removeCountry(user.id, code),
-			);
-		saves.current.set(code, save);
 		try {
-			await save;
-			setNotice(null);
+			await toggle(code);
+			if (user) setNotice(null);
 		} catch (e) {
 			console.error("Save failed:", e);
 			setJustCompleted(null);
 			setToggled(null);
-			setCountries((current) => {
-				const without = current.filter((c) => c !== code);
-				return adding ? without : [...without, code];
-			});
 			setNotice({
 				text: `Couldn't save ${getCountryName(code)}, please try again.`,
 				error: true,
 			});
-		} finally {
-			if (saves.current.get(code) === save) saves.current.delete(code);
 		}
 	};
 
@@ -447,7 +332,7 @@ const App = () => {
 						Couldn&apos;t load your stamps, so editing is paused.{" "}
 						<button
 							type="button"
-							onClick={() => syncUser(user)}
+							onClick={retry}
 							className="underline underline-offset-2 font-semibold"
 						>
 							Retry
