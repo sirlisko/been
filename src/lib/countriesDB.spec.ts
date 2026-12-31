@@ -1,11 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CountryCode } from "../types";
 
-const { mockSelectEq, mockUpsert, mockDeleteEq } = vi.hoisted(() => ({
-	mockSelectEq: vi.fn(),
-	mockUpsert: vi.fn(),
-	mockDeleteEq: vi.fn(),
-}));
+const { mockSelectEq, mockUpsert, mockDeleteEq, mockYearEq } = vi.hoisted(
+	() => ({
+		mockSelectEq: vi.fn(),
+		mockUpsert: vi.fn(),
+		mockDeleteEq: vi.fn(),
+		mockYearEq: vi.fn(),
+	}),
+);
 
 vi.mock("./supabase", () => ({
 	supabase: {
@@ -19,19 +22,31 @@ vi.mock("./supabase", () => ({
 	},
 }));
 
-import { addCountries, loadCountries, removeCountry } from "./countriesDB";
+import {
+	addCountries,
+	addYears,
+	loadCountries,
+	removeCountry,
+	removeYear,
+} from "./countriesDB";
 
 beforeEach(() => {
 	vi.clearAllMocks();
 });
 
 describe("loadCountries", () => {
-	it("returns the codes of the user's rows", async () => {
+	it("returns the user's countries with their years, oldest first", async () => {
 		mockSelectEq.mockResolvedValue({
-			data: [{ code: "US" }, { code: "FR" }],
+			data: [
+				{ code: "US", country_visits: [{ year: 2019 }, { year: 2016 }] },
+				{ code: "FR", country_visits: [] },
+			],
 			error: null,
 		});
-		await expect(loadCountries("user-1")).resolves.toEqual(["US", "FR"]);
+		await expect(loadCountries("user-1")).resolves.toEqual({
+			codes: ["US", "FR"],
+			years: { US: [2016, 2019] },
+		});
 	});
 
 	it("throws on database errors", async () => {
@@ -74,5 +89,35 @@ describe("removeCountry", () => {
 		await expect(removeCountry("user-1", "US" as CountryCode)).rejects.toEqual(
 			err,
 		);
+	});
+});
+
+describe("addYears", () => {
+	it("upserts one row per year, ignoring duplicates", async () => {
+		mockUpsert.mockResolvedValue({ error: null });
+		await addYears("user-1", { US: [2016, 2019], FR: [2020] });
+		expect(mockUpsert).toHaveBeenCalledWith(
+			[
+				{ user_id: "user-1", code: "US", year: 2016 },
+				{ user_id: "user-1", code: "US", year: 2019 },
+				{ user_id: "user-1", code: "FR", year: 2020 },
+			],
+			{ onConflict: "user_id,code,year", ignoreDuplicates: true },
+		);
+	});
+
+	it("doesn't call the database without any", async () => {
+		await addYears("user-1", { US: [] });
+		expect(mockUpsert).not.toHaveBeenCalled();
+	});
+});
+
+describe("removeYear", () => {
+	it("deletes just that year", async () => {
+		mockDeleteEq.mockReturnValue({ eq: mockYearEq });
+		mockYearEq.mockResolvedValue({ error: null });
+		await removeYear("user-1", "US" as CountryCode, 2016);
+		expect(mockDeleteEq).toHaveBeenCalledWith("code", "US");
+		expect(mockYearEq).toHaveBeenCalledWith("year", 2016);
 	});
 });

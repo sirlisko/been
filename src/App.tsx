@@ -1,4 +1,3 @@
-import type { User } from "@supabase/supabase-js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import AccountModal from "./components/AccountModal";
 import AuthModal from "./components/AuthModal";
@@ -10,26 +9,14 @@ import Page, {
 	primaryButtonClass,
 	secondaryButtonClass,
 } from "./components/Page";
+import StampModal from "./components/StampModal";
 import StampStylePicker from "./components/StampStylePicker";
 import Stats from "./components/Stats";
 import WorldMap from "./components/WorldMap";
-import {
-	type Profile,
-	addCountries,
-	loadCountries,
-	loadProfile,
-	removeCountry,
-} from "./lib/countriesDB";
-import {
-	ACCOUNT_CACHE_KEY,
-	forgetSharedMap,
-	readLocalCountries,
-	readOwnCountries,
-	readSharedMap,
-	writeLocalCountries,
-} from "./lib/localCountries";
+import { forgetSharedMap, readSharedMap } from "./lib/localCountries";
 import { saveStampStyle, storedStampStyle } from "./lib/stampStyle";
 import { supabase } from "./lib/supabase";
+import { useCountries } from "./lib/useCountries";
 import type { CountryCode } from "./types";
 import { completedTitles } from "./utils/collections";
 import {
@@ -43,30 +30,24 @@ import {
 import { useFlags } from "./utils/flagArt";
 import { type StampStyle, needsFlags, printingOpen } from "./utils/poster";
 type Notice = { text: string; error?: boolean };
-type Toggled = { code: CountryCode; adding: boolean };
+// `years` are the ones a removed stamp had, so undoing brings them back
+type Toggled = { code: CountryCode; adding: boolean; years?: number[] };
 
 const NUDGE_KEY = "signInNudgeDismissed";
 // Enough stamps that losing them to a cleared browser would hurt
 const NUDGE_AFTER = 10;
 const TOAST_MS = 5000;
+// Longer, as a removed stamp takes its years along
+const REMOVED_TOAST_MS = 15_000;
 const SIGNED_OUT = "Signed out. Your countries are saved to your account.";
 const errorClass = "m-0 text-sm font-semibold text-red";
 
 const App = () => {
-	const [user, setUser] = useState<User | null>(null);
-	const [profile, setProfile] = useState<Profile | null>(null);
-	const [countries, setCountries] = useState<CountryCode[]>(readOwnCountries);
-	// Editing is blocked unless the account's list loaded: saving on top of a
-	// failed load would make the UI disagree with what's stored.
-	// Starts loading until the stored session is known.
-	const [remote, setRemote] = useState<"loading" | "ok" | "failed">(
-		supabase ? "loading" : "ok",
-	);
 	const [search, setSearch] = useState("");
 	const [stampStyle, setStampStyle] = useState(storedStampStyle);
-	const flags = useFlags(countries, needsFlags(stampStyle));
 	const [showAuth, setShowAuth] = useState(false);
 	const [showAccount, setShowAccount] = useState(false);
+	const [opened, setOpened] = useState<CountryCode | null>(null);
 	const [toggled, setToggled] = useState<Toggled | null>(null);
 	const [notice, setNotice] = useState<Notice | null>(null);
 	const [nudgeDismissed, setNudgeDismissed] = useState(() => {
@@ -79,15 +60,33 @@ const App = () => {
 	const [justCompleted, setJustCompleted] = useState<string | null>(null);
 	const [sharedMap, setSharedMap] = useState(readSharedMap);
 	const bannerRef = useRef<HTMLDivElement>(null);
-	// Saves per country run in order, so a quick add+remove can't land reversed
-	const saves = useRef(new Map<CountryCode, Promise<void>>());
 	const signedOutText = useRef(SIGNED_OUT);
-	// The account whose list is loading or loaded; null lets the next sign-in event load it
-	const syncedUser = useRef<string | null>(null);
+	const {
+		user,
+		profile,
+		setProfile,
+		countries,
+		years,
+		remote,
+		retry,
+		toggle,
+		toggleYear,
+	} = useCountries({
+		onSignedIn: () => setShowAuth(false),
+		onSignedOut: () => {
+			setShowAccount(false);
+			setNotice({ text: signedOutText.current });
+			signedOutText.current = SIGNED_OUT;
+		},
+	});
+	const flags = useFlags(countries, needsFlags(stampStyle));
 
 	useEffect(() => {
 		if (!toggled) return;
-		const timer = setTimeout(() => setToggled(null), TOAST_MS);
+		const timer = setTimeout(
+			() => setToggled(null),
+			toggled.adding ? TOAST_MS : REMOVED_TOAST_MS,
+		);
 		return () => clearTimeout(timer);
 	}, [toggled]);
 
@@ -110,138 +109,64 @@ const App = () => {
 		};
 	}, [justCompleted]);
 
-	const syncUser = async (signedIn: User) => {
-		syncedUser.current = signedIn.id;
-		setUser(signedIn);
-		setShowAuth(false);
-		setRemote("loading");
-		try {
-			const local = readLocalCountries();
-			if (local.length > 0) {
-				await addCountries(signedIn.id, local);
-				writeLocalCountries([]);
-			}
-			const [codes, loadedProfile] = await Promise.all([
-				loadCountries(signedIn.id),
-				// Without it sharing falls back to a link with the codes, so don't block on it
-				loadProfile(signedIn.id).catch(() => null),
-			]);
-			setCountries(codes);
-			setProfile(loadedProfile);
-			setRemote("ok");
-		} catch (e) {
-			console.error("Sync failed:", e);
-			syncedUser.current = null;
-			setRemote("failed");
-		}
-	};
-
-	// biome-ignore lint/correctness/useExhaustiveDependencies: syncUser only touches state setters
-	useEffect(() => {
-		if (!supabase) return;
-		const { data } = supabase.auth.onAuthStateChange((event, session) => {
-			// Deferred: awaiting supabase calls inside this callback can deadlock the auth lock.
-			setTimeout(() => {
-				if (event === "SIGNED_OUT") {
-					syncedUser.current = null;
-					writeLocalCountries([], ACCOUNT_CACHE_KEY);
-					setUser(null);
-					setProfile(null);
-					setShowAccount(false);
-					setRemote("ok");
-					setCountries(readLocalCountries());
-					setNotice({ text: signedOutText.current });
-					signedOutText.current = SIGNED_OUT;
-				} else if (
-					(event === "INITIAL_SESSION" || event === "SIGNED_IN") &&
-					session
-				) {
-					// Supabase repeats SIGNED_IN whenever the tab regains focus; the
-					// visibility refresh below covers that without pausing edits
-					if (syncedUser.current !== session.user.id) syncUser(session.user);
-				} else if (event === "INITIAL_SESSION") {
-					writeLocalCountries([], ACCOUNT_CACHE_KEY);
-					setCountries(readLocalCountries());
-					setRemote("ok");
-				}
-			}, 0);
-		});
-		return () => data.subscription.unsubscribe();
-	}, []);
-
-	useEffect(() => {
-		if (user && remote === "ok") {
-			writeLocalCountries(countries, ACCOUNT_CACHE_KEY);
-		}
-	}, [user, remote, countries]);
-
-	// Pick up changes made on another device while this tab was in the background
-	useEffect(() => {
-		if (!user || remote !== "ok") return;
-		const refresh = async () => {
-			if (document.visibilityState !== "visible") return;
-			try {
-				const latest = await loadCountries(user.id);
-				if (saves.current.size === 0) setCountries(latest);
-			} catch {}
-		};
-		document.addEventListener("visibilitychange", refresh);
-		return () => document.removeEventListener("visibilitychange", refresh);
-	}, [user, remote]);
-
 	const changeStampStyle = (style: StampStyle) => {
 		setStampStyle(style);
 		saveStampStyle(style);
 	};
 
-	const toggleCountry = async (code: CountryCode) => {
+	const toggleCountry = async (code: CountryCode, restored?: number[]) => {
 		if (remote !== "ok") return;
 		const adding = !countries.includes(code);
 		const next = adding
 			? [...countries, code]
 			: countries.filter((c) => c !== code);
-		setCountries(next);
-		setToggled({ code, adding });
+		setToggled({ code, adding, years: years[code] });
 		const before = completedTitles(countries);
 		const after = completedTitles(next);
 		const gained = [...after].find((t) => !before.has(t));
 		setJustCompleted(
 			(shown) => gained ?? (shown && after.has(shown) ? shown : null),
 		);
-
-		if (!user) {
-			writeLocalCountries(next);
-			return;
-		}
-		const save = (saves.current.get(code) ?? Promise.resolve())
-			.catch(() => {})
-			.then(() =>
-				adding ? addCountries(user.id, [code]) : removeCountry(user.id, code),
-			);
-		saves.current.set(code, save);
 		try {
-			await save;
-			setNotice(null);
+			await toggle(code, restored);
+			if (user) setNotice(null);
 		} catch (e) {
 			console.error("Save failed:", e);
 			setJustCompleted(null);
 			setToggled(null);
-			setCountries((current) => {
-				const without = current.filter((c) => c !== code);
-				return adding ? without : [...without, code];
-			});
 			setNotice({
 				text: `Couldn't save ${getCountryName(code)}, please try again.`,
 				error: true,
 			});
-		} finally {
-			if (saves.current.get(code) === save) saves.current.delete(code);
 		}
 	};
 
+	const changeYear = async (code: CountryCode, year: number) => {
+		if (remote !== "ok") return;
+		try {
+			await toggleYear(code, year);
+			if (user) setNotice(null);
+		} catch (e) {
+			console.error("Save failed:", e);
+			setNotice({
+				text: `Couldn't save the year for ${getCountryName(code)}, please try again.`,
+				error: true,
+			});
+		}
+	};
+
+	const openStamp = (code: CountryCode) => {
+		setNotice(null);
+		setOpened(code);
+	};
+
+	// Removing takes the years along, so a collected country opens instead
+	const selectCountry = (code: CountryCode) =>
+		countries.includes(code) ? openStamp(code) : toggleCountry(code);
+
 	const undo = () => {
 		if (!toggled) return;
-		toggleCountry(toggled.code);
+		toggleCountry(toggled.code, toggled.years);
 		setToggled(null);
 	};
 
@@ -281,6 +206,19 @@ const App = () => {
 			setNotice({ text: `Share this link: ${url}` });
 		}
 	};
+
+	const toggledNote = toggled && (
+		<>
+			{toggled.adding ? "Added" : "Removed"} {getCountryName(toggled.code)}.{" "}
+			<button
+				type="button"
+				onClick={undo}
+				className="min-h-11 font-semibold text-blue underline underline-offset-4"
+			>
+				Undo
+			</button>
+		</>
+	);
 
 	const { count, percentage } = countStates(countries);
 
@@ -342,12 +280,33 @@ const App = () => {
 					onDelete={deleteAccount}
 				/>
 			)}
+			{opened && countries.includes(opened) && (
+				<StampModal
+					code={opened}
+					style={stampStyle}
+					flag={flags?.[opened]}
+					years={years[opened] ?? []}
+					error={notice?.error ? notice.text : undefined}
+					onToggleYear={(year) => changeYear(opened, year)}
+					onRemove={() => {
+						setOpened(null);
+						toggleCountry(opened);
+					}}
+					onClose={() => setOpened(null)}
+				/>
+			)}
 
 			<div
 				ref={bannerRef}
 				aria-live="polite"
-				className="empty:hidden fixed z-20 inset-x-4 bottom-4 sm:left-auto sm:right-6 sm:bottom-6 sm:w-96"
+				className="empty:hidden fixed z-20 inset-x-4 bottom-4 sm:left-auto sm:right-6 sm:bottom-6 sm:w-96 flex flex-col gap-3"
 			>
+				{/* Stamps are removed from anywhere on the page, so this stays in view */}
+				{toggled && !toggled.adding && (
+					<div className="px-5 py-2 rounded-xl bg-page border border-line shadow-xl">
+						{toggledNote}
+					</div>
+				)}
 				{justCompleted && (
 					<div className="airmail p-2 rounded-xl shadow-xl">
 						<div className="flex flex-col gap-3 p-5 rounded-lg bg-page">
@@ -397,22 +356,8 @@ const App = () => {
 				<WorldMap
 					selected={countries}
 					highlighted={searchResults}
-					onToggle={toggleCountry}
-					status={
-						toggled && (
-							<>
-								{toggled.adding ? "Added" : "Removed"}{" "}
-								{getCountryName(toggled.code)}.{" "}
-								<button
-									type="button"
-									onClick={undo}
-									className="min-h-11 font-semibold text-blue underline underline-offset-4"
-								>
-									Undo
-								</button>
-							</>
-						)
-					}
+					onSelect={selectCountry}
+					status={toggled?.adding && toggledNote}
 				/>
 				<div className="flex gap-2 md:gap-3 items-start">
 					<div className="flex-1 min-w-0">
@@ -421,7 +366,7 @@ const App = () => {
 							onChange={setSearch}
 							results={searchResults}
 							selected={countries}
-							onSelect={toggleCountry}
+							onSelect={selectCountry}
 						/>
 					</div>
 					{printingOpen() && !loading && countries.length > 0 && (
@@ -447,7 +392,7 @@ const App = () => {
 						Couldn&apos;t load your stamps, so editing is paused.{" "}
 						<button
 							type="button"
-							onClick={() => syncUser(user)}
+							onClick={retry}
 							className="underline underline-offset-2 font-semibold"
 						>
 							Retry
@@ -526,7 +471,7 @@ const App = () => {
 						</h2>
 						{countries.length > 0 && (
 							<span className="text-sm text-muted">
-								Tap a stamp to remove it
+								Tap a stamp to add the years you went, or remove it
 							</span>
 						)}
 					</div>
@@ -552,7 +497,8 @@ const App = () => {
 							countries={countries}
 							style={stampStyle}
 							flags={flags}
-							onToggle={toggleCountry}
+							years={years}
+							onOpen={openStamp}
 							after={
 								<button
 									type="button"

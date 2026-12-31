@@ -1,4 +1,4 @@
-import type { CountryCode } from "../types";
+import type { CountryCode, Years } from "../types";
 import { migrateCodes } from "../utils/countries";
 import { supabase } from "./supabase";
 
@@ -7,10 +7,27 @@ function db() {
 	return supabase.from("user_countries");
 }
 
-export async function loadCountries(userId: string): Promise<CountryCode[]> {
-	const { data, error } = await db().select("code").eq("user_id", userId);
+function visits() {
+	if (!supabase) throw new Error("Supabase is not configured");
+	return supabase.from("country_visits");
+}
+
+export async function loadCountries(
+	userId: string,
+): Promise<{ codes: CountryCode[]; years: Years }> {
+	const { data, error } = await db()
+		.select("code, country_visits(year)")
+		.eq("user_id", userId);
 	if (error) throw error;
-	return migrateCodes(data.map((row) => row.code as CountryCode));
+	const years: Years = {};
+	for (const { code, country_visits } of data) {
+		if (country_visits.length > 0)
+			years[code] = country_visits.map((v) => v.year).sort((a, b) => a - b);
+	}
+	return {
+		codes: migrateCodes(data.map((row) => row.code as CountryCode)),
+		years,
+	};
 }
 
 export async function addCountries(
@@ -29,6 +46,32 @@ export async function removeCountry(
 	code: CountryCode,
 ): Promise<void> {
 	const { error } = await db().delete().eq("user_id", userId).eq("code", code);
+	if (error) throw error;
+}
+
+// Each country needs its row in user_countries first
+export async function addYears(userId: string, years: Years): Promise<void> {
+	const rows = Object.entries(years).flatMap(([code, list = []]) =>
+		list.map((year) => ({ user_id: userId, code, year })),
+	);
+	if (rows.length === 0) return;
+	const { error } = await visits().upsert(rows, {
+		onConflict: "user_id,code,year",
+		ignoreDuplicates: true,
+	});
+	if (error) throw error;
+}
+
+export async function removeYear(
+	userId: string,
+	code: CountryCode,
+	year: number,
+): Promise<void> {
+	const { error } = await visits()
+		.delete()
+		.eq("user_id", userId)
+		.eq("code", code)
+		.eq("year", year);
 	if (error) throw error;
 }
 
