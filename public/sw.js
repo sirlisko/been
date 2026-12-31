@@ -31,7 +31,8 @@ self.addEventListener("fetch", (event) => {
 		event.respondWith(
 			fetch(request)
 				.then((response) => {
-					if (response.ok && !url.search) {
+					// Only the home page: an image opened in a tab is a navigation too
+					if (response.ok && url.pathname === "/" && !url.search) {
 						const copy = response.clone();
 						caches.open(CACHE).then((cache) => cache.put("/", copy));
 					}
