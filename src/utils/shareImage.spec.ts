@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import og from "../../netlify/functions/og";
+import og from "../../netlify/functions/og.mts";
 import type { CountryCode } from "../types";
 import { PRINT_FILL } from "./posterTheme";
 import { shareImage } from "./shareImage";

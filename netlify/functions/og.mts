@@ -3,6 +3,9 @@ import { parseShareParam } from "../../src/utils/countries.ts";
 import { SHARE_IMAGE, shareImage } from "../../src/utils/shareImage.ts";
 import { parseShareName } from "../../src/utils/shareMeta.ts";
 
+// This file is .mts because Netlify would otherwise run it as CommonJS, which
+// can't load the map shapes there.
+
 // Shipped with the function by included_files in netlify.toml
 const FONTS = [
 	"netlify/fonts/bricolage-800.ttf",

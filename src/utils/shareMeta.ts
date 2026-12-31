@@ -28,7 +28,7 @@ function pageUrl({ origin, pathname, searchParams }: URL): string {
 	return `${origin}/?${params}`;
 }
 
-// Drawn by netlify/functions/og.ts. The countries are in the address, so it
+// Drawn by netlify/functions/og.mts. The countries are in the address, so it
 // can be cached for good: a map that changes gets another image
 function imageUrl(origin: string, codes: string[], name?: string): string {
 	const query = name ? `?${new URLSearchParams({ name })}` : "";
