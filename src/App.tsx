@@ -82,6 +82,8 @@ const App = () => {
 	// Saves per country run in order, so a quick add+remove can't land reversed
 	const saves = useRef(new Map<CountryCode, Promise<void>>());
 	const signedOutText = useRef(SIGNED_OUT);
+	// The account whose list is loading or loaded; null lets the next sign-in event load it
+	const syncedUser = useRef<string | null>(null);
 
 	useEffect(() => {
 		if (!toggled) return;
@@ -109,6 +111,7 @@ const App = () => {
 	}, [justCompleted]);
 
 	const syncUser = async (signedIn: User) => {
+		syncedUser.current = signedIn.id;
 		setUser(signedIn);
 		setShowAuth(false);
 		setRemote("loading");
@@ -128,6 +131,7 @@ const App = () => {
 			setRemote("ok");
 		} catch (e) {
 			console.error("Sync failed:", e);
+			syncedUser.current = null;
 			setRemote("failed");
 		}
 	};
@@ -139,6 +143,7 @@ const App = () => {
 			// Deferred: awaiting supabase calls inside this callback can deadlock the auth lock.
 			setTimeout(() => {
 				if (event === "SIGNED_OUT") {
+					syncedUser.current = null;
 					writeLocalCountries([], ACCOUNT_CACHE_KEY);
 					setUser(null);
 					setProfile(null);
@@ -151,7 +156,9 @@ const App = () => {
 					(event === "INITIAL_SESSION" || event === "SIGNED_IN") &&
 					session
 				) {
-					syncUser(session.user);
+					// Supabase repeats SIGNED_IN whenever the tab regains focus; the
+					// visibility refresh below covers that without pausing edits
+					if (syncedUser.current !== session.user.id) syncUser(session.user);
 				} else if (event === "INITIAL_SESSION") {
 					writeLocalCountries([], ACCOUNT_CACHE_KEY);
 					setCountries(readLocalCountries());

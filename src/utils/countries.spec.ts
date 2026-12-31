@@ -69,6 +69,41 @@ describe("filterCountries", () => {
 	it("is case-insensitive for names", () => {
 		expect(filterCountries(codes, "FRANCE")).toEqual(["FR"]);
 	});
+
+	it.each([
+		["usa", "US"],
+		["uk", "GB"],
+		["scotland", "GB"],
+		["turkey", "TR"],
+		["ivory coast", "CI"],
+		["czech republic", "CZ"],
+		["holland", "NL"],
+		["uae", "AE"],
+		["korea", "KR"],
+	])("puts the everyday name %s first", (search, code) => {
+		expect(filterCountries(ALL_COUNTRY_CODES, search)[0]).toBe(code);
+	});
+
+	it.each([
+		["cote d'ivoire", "CI"],
+		["curacao", "CW"],
+		["reunion", "RE"],
+		["st lucia", "LC"],
+		["guinea bissau", "GW"],
+		["Italy ", "IT"],
+	])("ignores accents, punctuation and stray spaces in %s", (search, code) => {
+		expect(filterCountries(ALL_COUNTRY_CODES, search)[0]).toBe(code);
+	});
+
+	it("ranks whole names over names that only contain the search", () => {
+		expect(filterCountries(ALL_COUNTRY_CODES, "ireland")).toEqual(["IE", "GB"]);
+		expect(filterCountries(ALL_COUNTRY_CODES, "samoa")).toEqual(["WS", "AS"]);
+		expect(filterCountries(ALL_COUNTRY_CODES, "oman")).toEqual(["OM", "RO"]);
+	});
+
+	it("finds nothing for a blank search", () => {
+		expect(filterCountries(codes, " ")).toEqual([]);
+	});
 });
 
 describe("ALL_COUNTRY_CODES", () => {

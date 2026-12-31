@@ -34,6 +34,15 @@ const signIn = async () => {
 	});
 };
 
+// Supabase repeats SIGNED_IN every time the tab comes back to the front
+const refocus = async () => {
+	await act(async () => {
+		authCallback.current?.("SIGNED_IN", { user: { id: "user-1" } });
+		document.dispatchEvent(new Event("visibilitychange"));
+		await new Promise((r) => setTimeout(r, 0));
+	});
+};
+
 const signedOut = async () => {
 	await act(async () => {
 		authCallback.current?.("INITIAL_SESSION", null);
@@ -89,6 +98,62 @@ it("blocks saving when the account's countries failed to load", async () => {
 	expect(db.removeCountry).not.toHaveBeenCalled();
 });
 
+it("keeps editing open while the tab's return refreshes the list", async () => {
+	db.loadCountries.mockResolvedValue(["FR"]);
+	db.addCountries.mockResolvedValue(undefined);
+	render(<App />);
+	await signIn();
+	db.loadCountries.mockClear();
+	db.loadCountries.mockReturnValue(new Promise(() => {}));
+	await refocus();
+	expect(db.loadCountries).toHaveBeenCalledTimes(1);
+	await userEvent.type(screen.getByRole("combobox"), "italy{Enter}");
+	expect(db.addCountries).toHaveBeenCalledWith("user-1", ["IT"]);
+});
+
+it("keeps the loaded stamps when the tab comes back offline", async () => {
+	db.loadCountries.mockResolvedValue(["FR"]);
+	render(<App />);
+	await signIn();
+	db.loadCountries.mockRejectedValue(new Error("offline"));
+	await refocus();
+	expect(screen.queryByRole("alert")).toBeNull();
+	expect(
+		screen.getByRole("button", { name: "Remove France" }),
+	).toBeInTheDocument();
+});
+
+it("keeps a stamp still being saved when the tab comes back", async () => {
+	db.loadCountries.mockResolvedValue(["FR"]);
+	let saved = () => {};
+	db.addCountries.mockReturnValue(
+		new Promise<void>((resolve) => {
+			saved = resolve;
+		}),
+	);
+	render(<App />);
+	await signIn();
+	await userEvent.type(screen.getByRole("combobox"), "italy{Enter}");
+	await refocus();
+	await act(async () => saved());
+	expect(
+		screen.getByRole("button", { name: "Remove Italy" }),
+	).toBeInTheDocument();
+});
+
+it("retries a failed load when the tab comes back", async () => {
+	db.loadCountries.mockRejectedValueOnce(new Error("offline"));
+	render(<App />);
+	await signIn();
+	expect(screen.getByRole("alert")).toBeInTheDocument();
+	db.loadCountries.mockResolvedValue(["FR"]);
+	await refocus();
+	expect(screen.queryByRole("alert")).toBeNull();
+	expect(
+		screen.getByRole("button", { name: "Remove France" }),
+	).toBeInTheDocument();
+});
+
 it("celebrates a completed collection", async () => {
 	render(<App />);
 	await signedOut();
@@ -127,6 +192,12 @@ it("links back to the last shared map until forgotten", async () => {
 	await userEvent.click(screen.getByRole("button", { name: "Forget it" }));
 	expect(screen.queryByText("Compare with the map you were sent")).toBeNull();
 	expect(localStorage.getItem("lastSharedMap")).toBeNull();
+});
+
+it("ignores a print page remembered as a shared map", () => {
+	localStorage.setItem("lastSharedMap", "/print?visited=IT.FR");
+	render(<App />);
+	expect(screen.queryByText("Compare with the map you were sent")).toBeNull();
 });
 
 it("shows the account's cached countries while the session is restored", async () => {
