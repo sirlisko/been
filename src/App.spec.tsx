@@ -52,6 +52,11 @@ const signedOut = async () => {
 	});
 };
 
+const onMap = (name: string) =>
+	[...document.querySelectorAll("path > title")].find(
+		(title) => title.textContent === name,
+	)?.parentElement as Element;
+
 beforeEach(() => {
 	vi.clearAllMocks();
 	db.loadProfile.mockResolvedValue(null);
@@ -224,6 +229,26 @@ it("caches the account's countries once loaded", async () => {
 	render(<App />);
 	await signIn();
 	expect(localStorage.getItem("accountCountries")).toBe('["JP"]');
+});
+
+it("opens a collected country from the map or the search, without removing it", async () => {
+	localStorage.setItem("visitedCountries", '["IT"]');
+	render(<App />);
+	await signedOut();
+	await userEvent.click(onMap("Italy"));
+	expect(screen.getByRole("dialog")).toHaveTextContent("Italy");
+	await userEvent.click(screen.getByRole("button", { name: "Close" }));
+	await userEvent.type(screen.getByLabelText("Add a country"), "italy{Enter}");
+	expect(screen.getByRole("dialog")).toHaveTextContent("Italy");
+	expect(localStorage.getItem("visitedCountries")).toBe('["IT"]');
+});
+
+it("adds a country tapped on the map", async () => {
+	render(<App />);
+	await signedOut();
+	await userEvent.click(onMap("Italy"));
+	expect(localStorage.getItem("visitedCountries")).toBe('["IT"]');
+	expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 it("undoes the last stamp from the toast", async () => {

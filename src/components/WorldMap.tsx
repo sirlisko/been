@@ -8,7 +8,7 @@ interface Props {
 	selected: CountryCode[];
 	highlighted?: CountryCode[];
 	shared?: CountryCode[];
-	onToggle?: (code: CountryCode) => void;
+	onSelect?: (code: CountryCode) => void;
 	// Shown beside the zoom controls, e.g. the last change with an undo
 	status?: ReactNode;
 }
@@ -29,7 +29,7 @@ const WorldMap = ({
 	selected,
 	highlighted = [],
 	shared = [],
-	onToggle,
+	onSelect,
 	status,
 }: Props) => {
 	const [zoom, setZoom] = useState(MIN_ZOOM);
@@ -179,11 +179,11 @@ const WorldMap = ({
 								strokeWidth={0.75}
 								vectorEffect="non-scaling-stroke"
 								className={`stroke-page ${FILL_CLASS[getFill(code)]} ${
-									onToggle
+									onSelect
 										? "cursor-pointer transition-colors duration-200 hover:opacity-75"
 										: ""
 								}`}
-								onClick={onToggle && (() => onToggle(code))}
+								onClick={onSelect && (() => onSelect(code))}
 							>
 								<title>{getCountryName(code)}</title>
 							</path>

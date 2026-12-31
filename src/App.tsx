@@ -155,6 +155,10 @@ const App = () => {
 		setOpened(code);
 	};
 
+	// Removing takes the years along, so a collected country opens instead
+	const selectCountry = (code: CountryCode) =>
+		countries.includes(code) ? openStamp(code) : toggleCountry(code);
+
 	const undo = () => {
 		if (!toggled) return;
 		toggleCountry(toggled.code, toggled.years);
@@ -328,7 +332,7 @@ const App = () => {
 				<WorldMap
 					selected={countries}
 					highlighted={searchResults}
-					onToggle={toggleCountry}
+					onSelect={selectCountry}
 					status={
 						toggled && (
 							<>
@@ -352,7 +356,7 @@ const App = () => {
 							onChange={setSearch}
 							results={searchResults}
 							selected={countries}
-							onSelect={toggleCountry}
+							onSelect={selectCountry}
 						/>
 					</div>
 					{printingOpen() && !loading && countries.length > 0 && (
