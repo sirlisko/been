@@ -16,6 +16,12 @@ it("names the sharer in the preview, escaped", () => {
 	);
 });
 
+it("takes a name with replacement patterns literally", () => {
+	expect(shareMeta(html, "it", "A$'$1$`")).toContain(
+		"content=\"See where A$'$1$`'s been on Been.\"",
+	);
+});
+
 it("leaves the page alone without any countries", () => {
 	expect(shareMeta(html, "pr")).toBe(html);
 });
