@@ -70,6 +70,12 @@ it("waits for the stored session before showing the signed-out state", async () 
 	expect(screen.getByRole("button", { name: /sign in/i })).toBeInTheDocument();
 });
 
+it("counts a single country in the page title", () => {
+	localStorage.setItem("visitedCountries", '["IT"]');
+	render(<App />);
+	expect(document.title).toBe("Been — 1 country (0.5%)");
+});
+
 it("saves to localStorage when signed out", async () => {
 	render(<App />);
 	await signedOut();

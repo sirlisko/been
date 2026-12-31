@@ -286,7 +286,9 @@ const App = () => {
 
 	useEffect(() => {
 		document.title =
-			count > 0 ? `Been — ${count} countries (${percentage}%)` : "Been";
+			count > 0
+				? `Been — ${count} ${count === 1 ? "country" : "countries"} (${percentage}%)`
+				: "Been";
 	}, [count, percentage]);
 
 	// Nothing to show yet: hide rather than flash an empty page
