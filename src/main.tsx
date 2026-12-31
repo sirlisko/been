@@ -17,10 +17,12 @@ loadAnalytics();
 
 const params = new URLSearchParams(location.search);
 const shared = parseShareParam(params.get("visited"));
-const poster =
-	location.pathname === "/print" ? parsePosterParams(params) : null;
+const printing = location.pathname === "/print";
+const poster = printing ? parsePosterParams(params) : null;
 const username = location.pathname.match(/^\/@([\w-]{3,20})\/?$/)?.[1];
-if (shared || username) rememberSharedMap(location.pathname + location.search);
+// A poster link lists countries too, but it isn't a map someone sent
+if (!printing && (shared || username))
+	rememberSharedMap(location.pathname + location.search);
 
 if (import.meta.env.PROD && "serviceWorker" in navigator) {
 	navigator.serviceWorker.register("/sw.js");

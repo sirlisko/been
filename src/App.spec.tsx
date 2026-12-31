@@ -194,6 +194,12 @@ it("links back to the last shared map until forgotten", async () => {
 	expect(localStorage.getItem("lastSharedMap")).toBeNull();
 });
 
+it("ignores a print page remembered as a shared map", () => {
+	localStorage.setItem("lastSharedMap", "/print?visited=IT.FR");
+	render(<App />);
+	expect(screen.queryByText("Compare with the map you were sent")).toBeNull();
+});
+
 it("shows the account's cached countries while the session is restored", async () => {
 	localStorage.setItem("accountCountries", '["IT","FR"]');
 	render(<App />);

@@ -40,7 +40,9 @@ export function rememberSharedMap(url: string) {
 
 export function readSharedMap(): string | null {
 	try {
-		return localStorage.getItem(SHARED_MAP_KEY);
+		const url = localStorage.getItem(SHARED_MAP_KEY);
+		// Older versions remembered poster links as well
+		return url?.startsWith("/print") ? null : url;
 	} catch {
 		return null;
 	}
